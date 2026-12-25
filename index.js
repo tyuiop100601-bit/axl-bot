@@ -9,6 +9,7 @@ const {
   VoiceConnectionStatus,
   entersState
 } = require('@discordjs/voice');
+const play = require('play-dl');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID || '1586107464179515586';
@@ -49,10 +50,10 @@ const commands = [
     .setDescription('Leave the voice channel'),
   new SlashCommandBuilder()
     .setName('play')
-    .setDescription('Play a direct audio URL (mp3/ogg/wav)')
+    .setDescription('Play a song from YouTube (link or name)')
     .addStringOption(opt =>
-      opt.setName('url')
-        .setDescription('Direct audio link')
+      opt.setName('query')
+        .setDescription('YouTube URL or song name')
         .setRequired(true)
     )
 ].map(cmd => cmd.toJSON());
@@ -122,35 +123,42 @@ client.on('interactionCreate', async interaction => {
   }
 
   if (interaction.commandName === 'play') {
-    const url = interaction.options.getString('url', true).trim();
+    const query = interaction.options.getString('query', true).trim();
     if (!memberVoice) {
       await interaction.reply({ content: 'ادخل روم صوتي أولاً ثم أعد المحاولة.', ephemeral: true });
-      return;
-    }
-    if (!/^https?:\/\//i.test(url)) {
-      await interaction.reply({ content: 'أرسل رابط صوت مباشر يبدأ بـ `http://` أو `https://`.', ephemeral: true });
       return;
     }
 
     await interaction.deferReply();
 
-    const connection = joinVoiceChannel({
-      channelId: memberVoice.id,
-      guildId: interaction.guildId,
-      adapterCreator: interaction.guild.voiceAdapterCreator
-    });
-    state.connection = connection;
-    connection.subscribe(state.player);
-
     try {
+      let videoUrl = query;
+      if (play.yt_validate(query) !== 'video') {
+        const results = await play.search(query, { limit: 1 });
+        if (!results.length) {
+          await interaction.editReply('ما لقيت نتيجة مناسبة في يوتيوب.');
+          return;
+        }
+        videoUrl = results[0].url;
+      }
+
+      const stream = await play.stream(videoUrl);
+      const connection = joinVoiceChannel({
+        channelId: memberVoice.id,
+        guildId: interaction.guildId,
+        adapterCreator: interaction.guild.voiceAdapterCreator
+      });
+      state.connection = connection;
+      connection.subscribe(state.player);
+
       await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
-      const resource = createAudioResource(url);
+      const resource = createAudioResource(stream.stream, { inputType: stream.type });
       state.player.play(resource);
       await entersState(state.player, AudioPlayerStatus.Playing, 15_000);
-      await interaction.editReply(`جاري التشغيل عبر **A X L** في <#${memberVoice.id}>.`);
+      await interaction.editReply(`جاري التشغيل عبر **A X L** في <#${memberVoice.id}>: ${videoUrl}`);
     } catch (err) {
-      console.error('Voice playback error:', err);
-      await interaction.editReply('فشل تشغيل الرابط الصوتي (تأكد أن الرابط مباشر وغير محجوب أو يحتاج `ffmpeg` على الخادم).');
+      console.error('YouTube playback error:', err);
+      await interaction.editReply('تعذر تشغيل المقطع من يوتيوب (غالباً بسبب قيود يوتيوب على السحابة أو نقص `ffmpeg`).');
     }
   }
 });
