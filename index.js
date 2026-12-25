@@ -6,6 +6,7 @@ const {
   REST,
   Routes,
   SlashCommandBuilder,
+  MessageFlags,
 } = require('discord.js');
 const {
   joinVoiceChannel,
@@ -26,7 +27,6 @@ if (!TOKEN) {
   process.exit(1);
 }
 
-// خادم HTTP بسيط لدعم فحص المنفذ في Render Web Service
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('A X L bot is running');
@@ -64,27 +64,39 @@ function getGuildState(guildId) {
 async function resolveMemberVoiceChannel(interaction) {
   const guild = interaction.guild;
   const cached = interaction.member?.voice?.channel;
-  const voiceStateChannel =
-    guild?.voiceStates?.cache?.get(interaction.user.id)?.channel || null;
+  const voiceState = guild?.voiceStates?.cache?.get(interaction.user.id) || null;
+  const voiceStateChannel = voiceState?.channel || null;
 
   console.log('VOICE DEBUG:', {
+    guildId: interaction.guildId,
+    guildCached: Boolean(guild),
     userId: interaction.user.id,
     memberChannel: interaction.member?.voice?.channelId || null,
-    guildStateChannel: voiceStateChannel?.id || null,
+    guildStateChannel: voiceState?.channelId || null,
+    voiceStatesCacheSize: guild?.voiceStates?.cache?.size ?? -1,
+    membersCacheSize: guild?.members?.cache?.size ?? -1,
   });
 
   if (cached) return cached;
   if (voiceStateChannel) return voiceStateChannel;
 
   if (!guild) return null;
+
   try {
     const member = await guild.members.fetch(interaction.user.id);
-    return (
+    const fetchedChannel =
       member?.voice?.channel ||
       guild.voiceStates?.cache?.get(interaction.user.id)?.channel ||
-      null
-    );
-  } catch {
+      null;
+
+    console.log('VOICE FETCH RESULT:', {
+      fetchedChannelId: fetchedChannel?.id || null,
+      fetchedVoiceStateId: member?.voice?.channelId || null,
+    });
+
+    return fetchedChannel;
+  } catch (err) {
+    console.error('VOICE FETCH ERROR:', err?.message || err);
     return null;
   }
 }
@@ -113,7 +125,7 @@ async function registerCommands() {
   console.log('Slash commands registered.');
 }
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
   try {
     await registerCommands();
@@ -135,7 +147,7 @@ client.on('interactionCreate', async (interaction) => {
     if (!voiceChannel) {
       await interaction.reply({
         content: 'ادخل روم صوتي أولاً ثم جرّب `/join`.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -157,7 +169,7 @@ client.on('interactionCreate', async (interaction) => {
       console.error('Join error:', err);
       await interaction.reply({
         content: 'تعذر تثبيت الاتصال الصوتي خلال المهلة المحددة.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
     return;
@@ -172,7 +184,7 @@ client.on('interactionCreate', async (interaction) => {
     } else {
       await interaction.reply({
         content: 'البوت ليس داخل روم صوتي حالياً.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
     return;
@@ -183,7 +195,7 @@ client.on('interactionCreate', async (interaction) => {
     if (!voiceChannel) {
       await interaction.reply({
         content: 'ادخل روم صوتي أولاً ثم جرّب `/play`.',
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
