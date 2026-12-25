@@ -1,15 +1,14 @@
-const http = require('http');
-const PORT = process.env.PORT || 3000;
-http
-  .createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('AXL bot is alive');
-  })
-  .listen(PORT, () => {
-    console.log(`HTTP server listening on port ${PORT}`);
-  });
 require('dotenv').config();
+const http = require('http');
 const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder } = require('discord.js');
+const {
+  joinVoiceChannel,
+  createAudioPlayer,
+  createAudioResource,
+  AudioPlayerStatus,
+  VoiceConnectionStatus,
+  entersState
+} = require('@discordjs/voice');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID || '1586107464179515586';
@@ -19,6 +18,16 @@ if (!TOKEN) {
   process.exit(1);
 }
 
+const PORT = process.env.PORT || 3000;
+http
+  .createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('AXL bot is alive');
+  })
+  .listen(PORT, () => {
+    console.log(`HTTP server listening on port ${PORT}`);
+  });
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -26,21 +35,37 @@ const client = new Client({
   ]
 });
 
+const guildPlayers = new Map();
+
 const commands = [
   new SlashCommandBuilder()
     .setName('ping')
     .setDescription('Check A X L latency'),
   new SlashCommandBuilder()
+    .setName('join')
+    .setDescription('Join your current voice channel'),
+  new SlashCommandBuilder()
+    .setName('leave')
+    .setDescription('Leave the voice channel'),
+  new SlashCommandBuilder()
     .setName('play')
-    .setDescription('Queue a song (voice engine setup required)')
+    .setDescription('Play a direct audio URL (mp3/ogg/wav)')
     .addStringOption(opt =>
-      opt.setName('query')
-        .setDescription('Song name or link')
+      opt.setName('url')
+        .setDescription('Direct audio link')
         .setRequired(true)
     )
 ].map(cmd => cmd.toJSON());
 
-client.once('ready', async () => {
+function getOrCreateState(guildId) {
+  if (!guildPlayers.has(guildId)) {
+    const player = createAudioPlayer();
+    guildPlayers.set(guildId, { player, connection: null });
+  }
+  return guildPlayers.get(guildId);
+}
+
+client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
@@ -56,9 +81,77 @@ client.on('interactionCreate', async interaction => {
 
   if (interaction.commandName === 'ping') {
     await interaction.reply(`Pong! ${Math.round(client.ws.ping)}ms`);
-  } else if (interaction.commandName === 'play') {
-    const query = interaction.options.getString('query', true);
-    await interaction.reply(`تم استلام طلب **A X L**: \`${query}\` (أضف محرك الصوت لتشغيل الفويس).`);
+    return;
+  }
+
+  const memberVoice = interaction.member?.voice?.channel;
+  const state = getOrCreateState(interaction.guildId);
+
+  if (interaction.commandName === 'join') {
+    if (!memberVoice) {
+      await interaction.reply({ content: 'ادخل روم صوتي أولاً في سيرفر **AXL**.', ephemeral: true });
+      return;
+    }
+
+    const connection = joinVoiceChannel({
+      channelId: memberVoice.id,
+      guildId: interaction.guildId,
+      adapterCreator: interaction.guild.voiceAdapterCreator
+    });
+    state.connection = connection;
+    connection.subscribe(state.player);
+
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
+      await interaction.reply(`دخل **A X L** إلى <#${memberVoice.id}>.`);
+    } catch {
+      await interaction.reply('تعذر تثبيت الاتصال الصوتي خلال المهلة المحددة.');
+    }
+    return;
+  }
+
+  if (interaction.commandName === 'leave') {
+    if (state.connection) {
+      state.connection.destroy();
+      state.connection = null;
+      await interaction.reply('خرج **A X L** من الروم الصوتي.');
+    } else {
+      await interaction.reply({ content: 'البوت ليس داخل روم صوتي حالياً.', ephemeral: true });
+    }
+    return;
+  }
+
+  if (interaction.commandName === 'play') {
+    const url = interaction.options.getString('url', true).trim();
+    if (!memberVoice) {
+      await interaction.reply({ content: 'ادخل روم صوتي أولاً ثم أعد المحاولة.', ephemeral: true });
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      await interaction.reply({ content: 'أرسل رابط صوت مباشر يبدأ بـ `http://` أو `https://`.', ephemeral: true });
+      return;
+    }
+
+    await interaction.deferReply();
+
+    const connection = joinVoiceChannel({
+      channelId: memberVoice.id,
+      guildId: interaction.guildId,
+      adapterCreator: interaction.guild.voiceAdapterCreator
+    });
+    state.connection = connection;
+    connection.subscribe(state.player);
+
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 15_000);
+      const resource = createAudioResource(url);
+      state.player.play(resource);
+      await entersState(state.player, AudioPlayerStatus.Playing, 15_000);
+      await interaction.editReply(`جاري التشغيل عبر **A X L** في <#${memberVoice.id}>.`);
+    } catch (err) {
+      console.error('Voice playback error:', err);
+      await interaction.editReply('فشل تشغيل الرابط الصوتي (تأكد أن الرابط مباشر وغير محجوب أو يحتاج `ffmpeg` على الخادم).');
+    }
   }
 });
 
