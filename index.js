@@ -62,13 +62,28 @@ function getGuildState(guildId) {
 }
 
 async function resolveMemberVoiceChannel(interaction) {
+  const guild = interaction.guild;
   const cached = interaction.member?.voice?.channel;
-  if (cached) return cached;
+  const voiceStateChannel =
+    guild?.voiceStates?.cache?.get(interaction.user.id)?.channel || null;
 
-  if (!interaction.guild) return null;
+  console.log('VOICE DEBUG:', {
+    userId: interaction.user.id,
+    memberChannel: interaction.member?.voice?.channelId || null,
+    guildStateChannel: voiceStateChannel?.id || null,
+  });
+
+  if (cached) return cached;
+  if (voiceStateChannel) return voiceStateChannel;
+
+  if (!guild) return null;
   try {
-    const member = await interaction.guild.members.fetch(interaction.user.id);
-    return member?.voice?.channel || null;
+    const member = await guild.members.fetch(interaction.user.id);
+    return (
+      member?.voice?.channel ||
+      guild.voiceStates?.cache?.get(interaction.user.id)?.channel ||
+      null
+    );
   } catch {
     return null;
   }
