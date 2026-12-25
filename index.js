@@ -11,7 +11,6 @@ const {
   joinVoiceChannel,
   createAudioPlayer,
   createAudioResource,
-  AudioPlayerStatus,
   VoiceConnectionStatus,
   entersState,
   NoSubscriberBehavior,
@@ -27,7 +26,7 @@ if (!TOKEN) {
   process.exit(1);
 }
 
-// خادم HTTP بسيط لإرضاء فحص المنفذ في Render Web Service
+// خادم HTTP بسيط لدعم فحص المنفذ في Render Web Service
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('A X L bot is running');
@@ -41,6 +40,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMembers,
   ],
 });
 
@@ -59,6 +59,19 @@ function getGuildState(guildId) {
     });
   }
   return guildStates.get(guildId);
+}
+
+async function resolveMemberVoiceChannel(interaction) {
+  const cached = interaction.member?.voice?.channel;
+  if (cached) return cached;
+
+  if (!interaction.guild) return null;
+  try {
+    const member = await interaction.guild.members.fetch(interaction.user.id);
+    return member?.voice?.channel || null;
+  } catch {
+    return null;
+  }
 }
 
 const commands = [
@@ -103,7 +116,7 @@ client.on('interactionCreate', async (interaction) => {
   const state = getGuildState(guildId);
 
   if (interaction.commandName === 'join') {
-    const voiceChannel = interaction.member?.voice?.channel;
+    const voiceChannel = await resolveMemberVoiceChannel(interaction);
     if (!voiceChannel) {
       await interaction.reply({
         content: 'ادخل روم صوتي أولاً ثم جرّب `/join`.',
@@ -151,7 +164,7 @@ client.on('interactionCreate', async (interaction) => {
   }
 
   if (interaction.commandName === 'play') {
-    const voiceChannel = interaction.member?.voice?.channel;
+    const voiceChannel = await resolveMemberVoiceChannel(interaction);
     if (!voiceChannel) {
       await interaction.reply({
         content: 'ادخل روم صوتي أولاً ثم جرّب `/play`.',
@@ -203,16 +216,12 @@ client.on('interactionCreate', async (interaction) => {
   }
 });
 
-statePlayerErrorLogging();
-
-function statePlayerErrorLogging() {
-  client.on('guildCreate', (guild) => {
-    const s = getGuildState(guild.id);
-    s.player.on('error', (error) => {
-      console.error('Audio player error:', error.message);
-    });
+client.on('guildCreate', (guild) => {
+  const s = getGuildState(guild.id);
+  s.player.on('error', (error) => {
+    console.error('Audio player error:', error.message);
   });
-}
+});
 
 client.on('error', (err) => {
   console.error('Discord client error:', err);
